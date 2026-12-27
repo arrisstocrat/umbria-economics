@@ -34,51 +34,101 @@ function place(i){
  let px=narrow?W*.5:left?W-avail*.49:avail*.49
  return bounds([x+(W/2-px)/k,y+(narrow?H*.27:0)/k,k])
 }
+
+const plus=$('#plus'),minus=$('#minus')
+let focusDot=-1,follow=null,dragFrame=0
 function paint(c){
  cam=bounds(c)
- let [x,y,k]=cam,ox=W/2-x*k,oy=H/2-y*k
- world.style.transform=`translate3d(${ox}px,${oy}px,0) scale(${k/3})`
- if(active<0){
+ const [x,y,k]=cam,ox=W/2-x*k,oy=H/2-y*k
+ world.style.transform='translate3d('+ox+'px,'+oy+'px,0) scale('+k/3+')'
+ canvas.style.transform='translate3d('+ox+'px,'+oy+'px,0) scale('+k+')'
+ // Keep the labels locked to the terrain while their opacity changes.
  let near=0
  for(let i=0;i<5;i++){
- let [u,,w,v]=towers[i],a=ox+u*k,b=oy+v*k
- pins[i].style.transform=`translate3d(${a}px,${b}px,0)`
- if(Math.abs(u-x)<Math.abs(towers[near][0]-x))near=i
- dots[i].classList.remove('current')
+  const [u,,,v]=towers[i]
+  pins[i].style.transform='translate3d('+(ox+u*k)+'px,'+(oy+v*k)+'px,0)'
+  if(Math.abs(u-x)<Math.abs(towers[near][0]-x))near=i
  }
- dots[near].classList.add('current')
+ if(focusDot!==near){
+  if(focusDot>=0)dots[focusDot].classList.remove('current')
+  focusDot=near;dots[near].classList.add('current')
+ }
  if(free){
- marks.forEach((el,i)=>el.style.transform=`translate3d(${ox+points[i][0]*k}px,${oy+points[i][1]*k}px,0)`)
- Object.assign(box.style,{left:(x-W/2/k)*100/1672+'%',top:(y-H/2/k)*100/941+'%',width:W/k*100/1672+'%',height:H/k*100/941+'%'})
+  marks.forEach((el,i)=>el.style.transform='translate3d('+(ox+points[i][0]*k)+'px,'+(oy+points[i][1]*k)+'px,0)')
+  box.style.transform='translate('+((x-W/2/k)*100/1672)+'%,'+((y-H/2/k)*100/941)+'%) scale('+(W/k/1672)+','+(H/k/941)+')'
  }
- $('#minus').disabled=k<=lo+.001;$('#plus').disabled=k>=hi-.001
- }
- renderAir(performance.now())
+ if(minus.disabled!==(k<=lo+.001))minus.disabled=k<=lo+.001
+ if(plus.disabled!==(k>=hi-.001))plus.disabled=k>=hi-.001
 }
-function stop(){run++;flying=false}
+function stop(){
+ run++;flying=false;follow=null
+ if(dragFrame){cancelAnimationFrame(dragFrame);dragFrame=0}
+}
+// Interpolate visible rectangles instead of clamping the camera against
+// each boundary partway through a flight. Reciprocal scale is world width.
+function blend(a,b,t){
+ const k=a[2]+(b[2]-a[2])*t,p=t*b[2]/k
+ return [a[0]+(b[0]-a[0])*p,a[1]+(b[1]-a[1])*p,k]
+}
+let flightDuration=0
 function glide(to,ms=900,arc=0){
  stop()
- if(still||ms===0){paint(to);return}
- const id=run,start=performance.now(),old=cam
+ const end=bounds(to)
+ if(still||ms===0){flightDuration=0;paint(end);return}
+ const id=run,old=cam
+ // Interpolate the composited map transform directly: its translation and scale
+ // never overshoot or reverse on long flights. Keep the viewport inside the map
+ // throughout by interpolating between two valid transformed rectangles.
+ const x0=W/2-old[0]*old[2],y0=H/2-old[1]*old[2]
+ const x1=W/2-end[0]*end[2],y1=H/2-end[1]*end[2]
+ const distance=Math.max(Math.abs(x1-x0),Math.abs(y1-y0),
+                         Math.abs(end[2]-old[2])*Math.max(W,H)/Math.max(old[2],end[2]))
+ const duration=Math.max(ms,Math.min(2400,distance/1.65))
+ flightDuration=duration
+ let start
  flying=true
  function tick(now){
- if(id!==run)return
- let f=clamp((now-start)/ms,0,1),p=f*f*f*(10+f*(6*f-15)),z=Math.exp(Math.log(old[2])*(1-p)+Math.log(to[2])*p)*(1-arc*Math.sin(Math.PI*p))
- paint([old[0]+(to[0]-old[0])*p,old[1]+(to[1]-old[1])*p,z])
- if(f<1)requestAnimationFrame(tick);else flying=false
+  if(id!==run)return
+  if(start===undefined)start=now
+  const f=clamp((now-start)/duration,0,1),p=f*f*(3-2*f)
+  if(f===1){paint(end);flying=false;return}
+  paint(blend(old,end,p))
+  requestAnimationFrame(tick)
  }
  requestAnimationFrame(tick)
 }
+// Keep one moving destination for an entire wheel or keyboard gesture.
+function followTo(goal,tau){
+ if(still){glide(goal,0);return}
+ if(follow){follow.goal=bounds(goal);follow.tau=tau;return}
+ stop()
+ const id=run
+ follow={goal:bounds(goal),tau}
+ let last=performance.now()-8
+ function step(now){
+  if(id!==run)return
+  const {goal:b,tau}=follow
+  const amount=1-Math.exp(-clamp(now-last,1,42)/tau)
+  last=now
+  const error=Math.hypot((cam[0]-b[0])*b[2],(cam[1]-b[1])*b[2],W*(cam[2]/b[2]-1))
+  if(error<.08){paint(b);follow=null;return}
+  paint(blend(cam,b,amount))
+  requestAnimationFrame(step)
+ }
+ requestAnimationFrame(step)
+}
 function size(){
+ if(W===scene.clientWidth&&H===scene.clientHeight)return
  W=scene.clientWidth;H=scene.clientHeight
  lo=Math.max(W/1672,H/941)
  hi=Math.max(3.05,lo*1.95)
  normal=Math.max(lo,Math.min(W/1515,H/785),H/866)
- ratio=Math.min(devicePixelRatio,1.65);canvas.width=W*ratio;canvas.height=H*ratio
+ ratio=1.25;canvas.width=Math.round(1672*ratio);canvas.height=Math.round(941*ratio)
  stop();paint(active>=0?place(active):free?cam:base())
 }
 function mode(next){
- free=next;scene.classList.toggle('free',free)
+ if(free===next&&$('#explore').dataset.inspect===String(examining))return
+ $('#explore').dataset.inspect=examining;free=next;scene.classList.toggle('free',free)
  $('#explore').innerHTML=svg(free?glyph.back:glyph.map)+'<span>'+(examining>=0?'К группе':free?'К обзору':'Исследовать')+'</span>'
  $('#explore').title=examining>=0?'К группе':free?'К обзору':'Исследовать карту'
  $('#explore').ariaLabel=$('#explore').title
@@ -88,16 +138,19 @@ function home(){
  examining=-1;scene.classList.remove('inspect');mode(false);glide(base(),820)
 }
 function explore(){if(examining>=0){go(paths[examining]);return}if(free)home();else{mode(true);glide([cam[0],cam[1],cam[2]*1.42],770)}}
-function zoomTo(k,u=W/2,v=H/2,animated=true){
- const [x,y,old]=cam;k=clamp(k,lo,hi)
- mode(true);glide([x+(u-W/2)*(1/old-1/k),y+(v-H/2)*(1/old-1/k),k],animated?380:0)
+function zoomTo(k,u=W/2,v=H/2,tau=72){
+ const [x,y,old]=follow?.goal||cam
+ k=clamp(k,lo,hi)
+ if(k===old)return
+ mode(true);followTo([x+(u-W/2)*(1/old-1/k),y+(v-H/2)*(1/old-1/k),k],tau)
 }
+function zoomBy(mult){zoomTo((follow?.goal||cam)[2]*mult)}
 $('#explore').onclick=explore;$('#home').onclick=home
-$('#plus').onclick=()=>zoomTo(cam[2]*1.32);$('#minus').onclick=()=>zoomTo(cam[2]/1.32)
+plus.onclick=()=>zoomBy(1.32);minus.onclick=()=>zoomBy(1/1.32)
 dots.forEach((el,i)=>el.onclick=()=>{mode(true);glide([towers[i][0],towers[i][1]+50,Math.max(normal,W/(towers[i][2]*1.65))],740,.12)})
 pins.forEach((el,i)=>el.onfocus=()=>{if(el.matches(':focus-visible')&&route==='index'){let r=el.getBoundingClientRect();if(r.left<0||r.right>W||r.top<80||r.bottom>innerHeight)glide([towers[i][0],towers[i][1],cam[2]],430)}})
 mini.onpointerdown=e=>{let r=mini.getBoundingClientRect();glide([(e.clientX-r.left)/r.width*1672,(e.clientY-r.top)/r.height*941,cam[2]],630)}
-let pointers=new Map(),gesture,moved=false,velocity=[0,0],until=0
+let pinching=false,pointers=new Map(),gesture,moved=false,velocity=[0,0],until=0
 function geometry(){
  const [[x,y],[a,b]=[x,y]]=[...pointers.values()]
  return [(x+a)/2,(y+b)/2,Math.max(1,Math.hypot(a-x,b-y))]
@@ -107,31 +160,49 @@ const coords=e=>[e.clientX,e.clientY-scene.getBoundingClientRect().top]
 scene.onpointerdown=e=>{
  if(route!=='index'||e.button!==0||e.target.closest('button,#mini,.finder,.mark')||pointers.size>1)return
  stop()
- if(!pointers.size){moved=false;until=0}
+ if(!pointers.size){moved=false;until=0;pinching=false}else pinching=true
  pointers.set(e.pointerId,coords(e));anchor();if(e.pointerType==='mouse')scene.setPointerCapture(e.pointerId);if(e.target.closest('.pin')&&e.pointerType==='mouse')e.target.closest('.pin').setPointerCapture(e.pointerId)
 }
+function drag(){
+ dragFrame=0
+ if(!pointers.size||route!=='index')return
+ const [u,v,d]=geometry(),[a,b,dist,x,y,k,t]=gesture
+ if(!moved&&Math.hypot(u-a,v-b)<4&&pointers.size===1)return
+ if(!moved){moved=true;mode(true);scene.classList.add('grab')}
+ const z=clamp(k*d/dist,lo,hi),now=performance.now(),dt=Math.max(6,now-t),mix=1-Math.exp(-dt/38)
+ const old=cam
+ paint([x+(a-W/2)/k-(u-W/2)/z,y+(b-H/2)/k-(v-H/2)/z,z])
+ velocity=[0,1].map(i=>(1-mix)*velocity[i]+mix*(cam[i]-old[i])/dt)
+ gesture=[u,v,d,...cam,now]
+}
+scene.ondragstart=e=>e.preventDefault()
 scene.onpointermove=e=>{
  if(!pointers.has(e.pointerId))return
- pointers.set(e.pointerId,coords(e));let [u,v,d]=geometry(),[a,b,dist,x,y,k,t]=gesture
- if(!moved&&Math.hypot(u-a,v-b)<5&&pointers.size===1)return
- if(!moved){moved=true;mode(true);scene.classList.add('grab')}
- if(!scene.hasPointerCapture(e.pointerId))scene.setPointerCapture(e.pointerId)
- let z=clamp(k*d/dist,lo,hi),dt=Math.max(10,performance.now()-t)
- let old=cam
- paint([x+(a-W/2)/k-(u-W/2)/z,y+(b-H/2)/k-(v-H/2)/z,z])
- velocity=[0,1].map(i=>.6*velocity[i]+.4*(cam[i]-old[i])/dt)
- gesture=[u,v,d,...cam,performance.now()]
+ pointers.set(e.pointerId,coords(e))
+ if(moved&&!scene.hasPointerCapture(e.pointerId))scene.setPointerCapture(e.pointerId)
+ if(!dragFrame)dragFrame=requestAnimationFrame(drag)
 }
 function release(e){
- if(!pointers.delete(e.pointerId))return
+ if(!pointers.has(e.pointerId))return
+ if(dragFrame){cancelAnimationFrame(dragFrame);drag()}
+ pointers.delete(e.pointerId)
  if(pointers.size){anchor();return}
  scene.classList.remove('grab')
- if(moved){until=performance.now()+280
- if(!still&&performance.now()-gesture[6]<70&&e.type==='pointerup'){
+ if(!moved)return
+ until=performance.now()+240
+ // Never carry zoom velocity into a pan when the fingers leave the screen.
+ if(still||pinching||performance.now()-gesture[6]>48||e.type!=='pointerup')return
  const id=run,initial=cam,t0=performance.now(),v=velocity
- function coast(now){if(id!==run)return;let f=(now-t0)/155,s=142*(1-Math.exp(-f));paint([initial[0]+s*v[0],initial[1]+s*v[1],initial[2]]);if(f<5)requestAnimationFrame(coast)}
+ const speed=Math.hypot(...v)*cam[2]
+ if(speed<.08)return
+ const factor=Math.min(1,1.7/speed)
+ function coast(now){
+  if(id!==run)return
+  let f=Math.max(0,now-t0)/112,s=112*factor*(1-Math.exp(-f))
+  paint([initial[0]+s*v[0],initial[1]+s*v[1],initial[2]])
+  if(f<5)requestAnimationFrame(coast)
+ }
  requestAnimationFrame(coast)
- }}
 }
 window.addEventListener('pointerup',release);window.addEventListener('pointercancel',release)
 scene.addEventListener('click',e=>{
@@ -141,26 +212,50 @@ scene.addEventListener('click',e=>{
  const i=towers.findIndex(([a,b,w])=>Math.hypot((x+(u-W/2)/k-a)/(w*.48),(y+(v-H/2)/k-b)/(w*.4))<1)
  if(i>=0)go(paths[i])
 },true)
+// A trackpad swipe can contain large integer deltas halfway through.
+// Classify once, even through the inertial tail, until a fresh gesture starts.
+let wheelMode='',wheelAt=-Infinity
 scene.addEventListener('wheel',e=>{
- if(route!=='index')return;e.preventDefault()
- let [u,v]=coords(e),[x,y,z]=cam
- if(e.ctrlKey||e.metaKey||e.deltaMode!==0||Math.abs(e.deltaY)>=65&&Number.isInteger(e.deltaY)&&!e.deltaX)zoomTo(z*Math.exp(-clamp(e.deltaY*(e.ctrlKey?.01:e.deltaMode?.08:.002),-.29,.29)),u,v,false)
- else{mode(true);glide([x+e.deltaX/z,y+e.deltaY/z,z],0)}
+ if(route!=='index')return
+ e.preventDefault()
+ if(pointers.size)return
+ const now=performance.now(),pinch=e.ctrlKey||e.metaKey
+ if(now-wheelAt>190||pinch!==(wheelMode==='pinch')){
+  const notch=e.deltaMode!==0
+  wheelMode=pinch?'pinch':notch?'step':'pan'
+ }
+ wheelAt=now
+ const [u,v]=coords(e),[x,y,z]=follow?.goal||cam
+ if(wheelMode==='pan'){
+  mode(true);followTo([x+e.deltaX/z,y+e.deltaY/z,z],39)
+ }else{
+  const logDelta=pinch?clamp(e.deltaY*.009,-.15,.15):Math.sign(e.deltaY)*.18
+  zoomTo(z*Math.exp(-logDelta),u,v,pinch?31:73)
+ }
 },{passive:false})
+let previousScale=1
+scene.addEventListener('gesturestart',e=>{if(route==='index'){e.preventDefault();previousScale=1}})
+scene.addEventListener('gesturechange',e=>{
+ if(route!=='index'||pointers.size)return
+ e.preventDefault()
+ if(e.scale>0){zoomTo((follow?.goal||cam)[2]*e.scale/previousScale,...coords(e),31);previousScale=e.scale}
+})
 window.addEventListener('keydown',e=>{
  if(e.key==='Escape'){if($('.menu').ariaExpanded==='true')toggleMenu(false);else if(route!=='index')go('index');else home();return}
  if(route!=='index'||e.ctrlKey||e.metaKey||e.altKey)return
  let dir={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key]
- if(dir){e.preventDefault();let [x,y,z]=cam;mode(true);z=Math.max(z,lo*1.29);glide([x+dir[0]*W*.23/z,y+dir[1]*H*.23/z,z],e.repeat?0:240)}
- if(e.key==='+'||e.key==='=')zoomTo(cam[2]*1.32)
- if(e.key==='-')zoomTo(cam[2]/1.32)
+ if(dir){e.preventDefault();let [x,y,z]=follow?.goal||cam;mode(true);z=Math.max(z,lo*1.18);let step=e.repeat?.05:.17;followTo([x+dir[0]*W*step/z,y+dir[1]*H*step/z,z],68)}
+ if(e.key==='+'||e.key==='=')zoomBy(1.32)
+ if(e.key==='-')zoomBy(1/1.32)
 })
 window.addEventListener('resize',size)
 
 
 const pi=Math.PI,sin=Math.sin,cos=Math.cos
+const drawings=new Map()
 function path(d,fill,stroke,width=1){
- const shape=new Path2D(d)
+ if(!drawings.has(d))drawings.set(d,new Path2D(d))
+ const shape=drawings.get(d)
  if(fill){ctx.fillStyle=fill;ctx.fill(shape)}
  if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=width;ctx.stroke(shape)}
 }
@@ -195,11 +290,11 @@ const lit=[[157,281],[220,268],[233,318],[255,353],[451,554],[421,519],[469,523]
 let last=0,waterClock=0,darkness=0
 function renderAir(now){
  if(!W||document.body.classList.contains('reading'))return
- if(!still)waterClock+=Math.min(.064,(now-last)/1000)
+ if(!still)waterClock+=clamp((now-last)/1000,0,.10)
  last=now
- let t=waterClock,[x,y,z]=cam,k=z*ratio
+ let t=waterClock
  ctx.resetTransform();ctx.clearRect(0,0,canvas.width,canvas.height)
- ctx.setTransform(k,0,0,k,(W*.5-x*z)*ratio,(H*.5-y*z)*ratio)
+ ctx.setTransform(ratio,0,0,ratio,0,0)
  darkness=still?Number(night):darkness+(Number(night)-darkness)*.11
  ctx.globalAlpha=1-darkness*.5
  mill(t)
@@ -246,7 +341,7 @@ function renderAir(now){
  }
 }
 function breathe(t){
- if(!still&&!flying&&!document.hidden&&t-last>=32&&!document.body.classList.contains('reading'))renderAir(t)
+ if(!still&&!document.hidden&&t-last>=(flying||follow||pointers.size?32:22)&&!document.body.classList.contains('reading'))renderAir(t)
  requestAnimationFrame(breathe)
 }
 function weather(){
@@ -403,10 +498,10 @@ let fade
 function visit(first=false){
  const [key,param]=getPage(),prior=route,last=active
  const oldScroll=view.scrollTop
- const ghost=prior&&prior!=='index'&&!still&&view.firstChild?view.cloneNode(true):null
+ const ghost=prior&&prior!=='index'&&!still&&view.firstChild?view.cloneNode(false):null
  if(ghost){
  ghost.removeAttribute('id');ghost.removeAttribute('tabindex');ghost.inert=true;ghost.className='leaving '+(last>=0?'fromCourse':'')
- ghost.querySelectorAll('[id]').forEach(el=>el.removeAttribute('id'))
+ while(view.firstChild)ghost.append(view.firstChild)
  view.before(ghost);ghost.scrollTop=oldScroll
  ghost.animate([{opacity:1},{opacity:0,transform:last>=0?'translateY(12px)':'translateY(-8px)'}],{duration:260,fill:'forwards'}).finished.then(()=>ghost.remove())
  }
@@ -420,7 +515,8 @@ function visit(first=false){
  document.body.classList.toggle('reading',inside)
  document.body.classList.toggle('visiting',active>=0)
  scene.inert=!isMap
- if(fade)fade.cancel()
+ if(fade&&fade.effect.target===view)fade.cancel()
+ if(!inside)renderAir(performance.now())
  if(isMap){
  view.replaceChildren()
  const lookup=new URLSearchParams(local?location.hash.split('?')[1]:location.search).get('look')
@@ -446,8 +542,8 @@ function visit(first=false){
  view.scrollTop=0;view.focus({preventScroll:true});fixLinks(view)
  if(!still){
  let target=inside?view:$('.scroll')
- fade=target.animate([{opacity:0,transform:inside?'translateY(16px)':mobile()?'translateY(55px)':active>=3?'translateX(-50px)':'translateX(50px)'},{opacity:1,transform:'none'}],{duration:inside?390:560,delay:first||inside?0:last>=0?750:505,fill:'backwards',easing:'cubic-bezier(.18,.78,.24,1)'})
- if(inside)all('.card,.time,.people article,.shelf a,.faq details,.form,.challenge').forEach((el,i)=>el.animate([{opacity:0,transform:'translateY(18px)'},{opacity:1,transform:'none'}],{duration:450,delay:60+48*i,fill:'backwards',easing:'cubic-bezier(.2,.75,.19,1)'}))
+ fade=target.animate([{opacity:0,transform:inside?'none':mobile()?'translateY(22px)':active>=3?'translateX(-24px)':'translateX(24px)'},{opacity:1,transform:'none'}],{duration:inside?260:460,delay:first||inside?0:Math.min(flightDuration*.65,Math.max(0,flightDuration-350)),fill:'backwards',easing:'cubic-bezier(.18,.78,.24,1)'})
+ if(inside)all('.card,.time,.people article,.shelf a,.faq details,.form,.challenge').forEach((el,i)=>el.animate([{opacity:0,transform:'translateY(9px)'},{opacity:1,transform:'none'}],{duration:450,delay:60+48*i,fill:'backwards',easing:'cubic-bezier(.2,.75,.19,1)'}))
  }
 }
 document.addEventListener('click',e=>{
@@ -471,3 +567,4 @@ document.addEventListener('submit',e=>{e.preventDefault();if(e.target.id==='find
 window.addEventListener('popstate',()=>visit())
 history.scrollRestoration='manual'
 mode(false);size();weather();fixLinks();visit(true);requestAnimationFrame(breathe)
+$('#atlas').decode().then(()=>{world.classList.add('loaded');setTimeout(()=>$('.low')?.remove(),600)}).catch(()=>{})
