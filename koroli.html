@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121d30">
+<meta name="description" content="Онлайн-школа олимпиадной экономики Умбрия. Подготовка к ВсОШ и перечневым олимпиадам в группах до семи человек.">
+<title>Короли — Умбрия</title>
+<link rel="icon" href="assets/crest.svg">
+<link rel="stylesheet" href="school.css">
+</head>
+<body>
+<header>
+ <a class="brand" href="index.html" aria-label="Умбрия, карта"><img src="assets/crest.svg" alt="">Умбрия</a>
+ <nav id="nav" aria-label="Разделы"></nav>
+ <a class="cta enroll" href="enroll.html">Записаться <span>↗</span></a>
+ <button class="menu" aria-label="Меню" aria-controls="nav" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M2 6H22M2 12H22M2 18H22"/></svg></button>
+</header>
+<main>
+ <div id="scene" aria-label="Карта Умбрии">
+  <div id="world"><img src="assets/low.webp" alt="" draggable="false" class="low"><img id="atlas" src="assets/atlas.webp" alt="Пять замков Умбрии среди гор, рек и лугов" draggable="false"></div>
+  <div id="twilight"></div>
+  <canvas id="air" aria-hidden="true"></canvas>
+  <div id="vignette"></div>
+  <div id="places"></div>
+  <div id="controls">
+    <div class="weather">
+     <button id="night" class="tool" title="Сменить время суток" aria-label="Сменить время суток" aria-pressed="false"></button>
+     <button id="still" class="tool" title="Остановить движение" aria-label="Остановить движение" aria-pressed="false"></button>
+    </div>
+    <div class="zoom">
+     <button id="plus" class="tool" aria-label="Приблизить" title="Приблизить">+</button>
+     <button id="minus" class="tool" aria-label="Отдалить" title="Отдалить">−</button>
+     <button id="home" class="tool" aria-label="Исходный вид" title="Исходный вид"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button>
+    </div>
+    <div id="start"><div class="filigree">Онлайн-школа</div><h1>Олимпиадная экономика</h1>
+    <div class="lead">Выберите замок или подберите группу по уровню</div>
+    </div>
+    <a href="finder.html" class="finder"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="12"/><path d="M16 1V6M16 26V31M1 16h5M26 16h5M9 23l4-10 10-4-4 10Z"/><path fill="currentColor" d="m13 13 10-4-4 10Z"/></svg>Подобрать группу</a>
+    <div id="trail"></div>
+    <button class="tool" id="explore" title="Свободное путешествие"></button>
+    <div id="mini"><div></div></div>
+  </div>
+ </div>
+ <section id="view" tabindex="-1"></section>
+</main>
+<script src="school.js"></script>
+</body></html>
